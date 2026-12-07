@@ -728,7 +728,10 @@ export async function runPreflight(input: PreflightInput): Promise<PreflightRepo
       check("site_consistency", consistent ? "pass" : "blocker",
         consistent ? "the run's site matches the caller-supplied expected site (consistency input only — not origin evidence)" : `the run's site "${input.site}" does not match the caller-supplied expected site "${input.expectedSite}"`);
     }
-    if (new Date(stored.expires_at).getTime() <= now().getTime()) {
+    const expiryMs = new Date(stored.expires_at).getTime();
+    if (Number.isNaN(expiryMs)) {
+      check("quote_not_expired", "blocker", `quote expiry ${JSON.stringify(stored.expires_at)} is unparseable; it cannot be shown to be unexpired and is treated as expired (fail closed)`);
+    } else if (expiryMs <= now().getTime()) {
       check("quote_not_expired", "blocker", `quote expired at ${stored.expires_at}`);
     } else {
       check("quote_not_expired", "pass", `quote expires at ${stored.expires_at}`);

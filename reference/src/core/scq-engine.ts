@@ -115,9 +115,18 @@ export function validateCommit(
     throw new SCQError("QUOTE_STALE", `Quote ${quoteId} was superseded by a newer quote on the same subscription.`);
   }
 
-  if (now().getTime() > new Date(quote.expires_at).getTime()) {
+  // An unparseable expires_at is never "not expired": the expiry
+  // cannot be shown to lie in the future, so the quote is treated
+  // as expired and the commit is refused (fail closed).
+  const expiresMs = new Date(quote.expires_at).getTime();
+  if (Number.isNaN(expiresMs) || now().getTime() > expiresMs) {
     store.updateStatus(quoteId, "EXPIRED");
-    throw new SCQError("QUOTE_EXPIRED", `Quote ${quoteId} expired at ${quote.expires_at}.`);
+    throw new SCQError(
+      "QUOTE_EXPIRED",
+      Number.isNaN(expiresMs)
+        ? `Quote ${quoteId} has an unparseable expires_at (${JSON.stringify(quote.expires_at)}); it cannot be shown to be unexpired and is treated as expired.`
+        : `Quote ${quoteId} expired at ${quote.expires_at}.`
+    );
   }
 
   if (quote.subscription_version_at_quote !== currentFingerprint) {
