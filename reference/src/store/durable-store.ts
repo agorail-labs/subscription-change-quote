@@ -590,6 +590,7 @@ function establishResolutionEvidenceCore(
   // Finality (R3): absence becomes non-execution only once the
   // provider record is final and complete past the settlement.
   const settledMs = Date.parse(attempt.updatedAt);
+  if (Number.isNaN(settledMs)) refuse("the attempt's updatedAt must be a parseable ISO timestamp");
   const observedMs = Date.parse(record.observedAt ?? "");
   if (Number.isNaN(observedMs)) refuse("the record's observedAt must be a parseable ISO timestamp");
   if (observedMs <= settledMs) {
@@ -2343,13 +2344,22 @@ export class DurableQuoteStore extends QuoteStore {
       const resolution = this.terminalResolutionFor(landed.attemptId);
       if (!resolution || resolution.classification !== "CONFIRMED_LANDING") continue;
       if (!this.landingReconciliationFor(landed.attemptId)) continue; // unreconciled landings block via findBlockingAttempt
-      const createdBeforeLanding = candidate.created_at <= resolution.resolvedAt;
+      // Parsed-instant comparison (never text): both times are
+      // parsed first. If either is unparseable, the candidate
+      // cannot be shown to postdate the landing, so it is treated
+      // as predating it and the dispatch is blocked (fail closed).
+      const createdMs = Date.parse(candidate.created_at);
+      const resolvedMs = Date.parse(resolution.resolvedAt);
+      const timesUnparseable = Number.isNaN(createdMs) || Number.isNaN(resolvedMs);
+      const createdBeforeLanding = timesUnparseable || createdMs <= resolvedMs;
       const versionMismatch = candidate.subscription_version_at_quote !== resolution.landedStateVersion;
       if (createdBeforeLanding || versionMismatch) {
         throw new DispatchBlockedError(
           `Dispatch blocked: quote ${candidateQuoteId} is stale after the reconciled landing of attempt ${landed.attemptId} — ` +
             (createdBeforeLanding
-              ? `it was issued at ${candidate.created_at}, before the landing resolution at ${resolution.resolvedAt}, so its terms predate the landed state`
+              ? timesUnparseable
+                ? `its issue time (${candidate.created_at}) or the landing resolution time (${resolution.resolvedAt}) is unparseable, so it cannot be shown to postdate the landed state`
+                : `it was issued at ${candidate.created_at}, before the landing resolution at ${resolution.resolvedAt}, so its terms predate the landed state`
               : `it was computed against subscription version ${JSON.stringify(candidate.subscription_version_at_quote)}, not the landed state version ${JSON.stringify(resolution.landedStateVersion)}`) +
             `; only a fresh quote validated against the landed state may dispatch.`,
           { quoteId: candidateQuoteId, attemptId: landed.attemptId, landedStateVersion: resolution.landedStateVersion },
@@ -2732,6 +2742,9 @@ export class DurableQuoteStore extends QuoteStore {
           refuse(`CONFIRMED_LANDING requires reconciliationDecision "RECONCILE_LANDED_STATE_NO_REDISPATCH" (got ${JSON.stringify(input.reconciliationDecision ?? null)})`);
         }
         const observedMs = Date.parse(token!.observedAt);
+        if (Number.isNaN(observedMs)) {
+          refuse("the established provider observation carries an unparseable observedAt, so its freshness cannot be shown — re-establish from a fresh provider record");
+        }
         if (resolvedMs - observedMs > RESOLUTION_EVIDENCE_MAX_AGE_MS) {
           refuse(`the established provider observation is stale at resolution time: observed ${Math.round((resolvedMs - observedMs) / 1000)}s before resolution, beyond the ${RESOLUTION_EVIDENCE_MAX_AGE_MS / 1000}s freshness window — re-establish from a fresh provider record`);
         }

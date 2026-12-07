@@ -688,12 +688,16 @@ function checkChange(
       const effectiveAt = typeof schedule?.effectiveAt === "string" && schedule.effectiveAt.length > 0 ? schedule.effectiveAt : undefined;
       // Compare an established instant against the authorized one:
       // "earlier" | "equal" | "later" | undefined (either side
-      // missing or unparseable-and-unequal — unalignable).
+      // missing or unparseable — unalignable). An unparseable time
+      // is never equal to anything, not even to an identical string:
+      // two copies of the same non-time do not state an instant, so
+      // the comparison is unalignable and the dependent check fails
+      // closed (UNVERIFIABLE), never VERIFIED.
       const compareInstants = (established: string | undefined, authorized: string | undefined): "earlier" | "equal" | "later" | undefined => {
         if (established === undefined || authorized === undefined) return undefined;
         const a = Date.parse(established);
         const b = Date.parse(authorized);
-        if (Number.isNaN(a) || Number.isNaN(b)) return established === authorized ? "equal" : undefined;
+        if (Number.isNaN(a) || Number.isNaN(b)) return undefined;
         return a < b ? "earlier" : a > b ? "later" : "equal";
       };
       const prematureDetail = (established: string, authorized: string): string =>
